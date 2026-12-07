@@ -13,6 +13,10 @@ from explorepy._exceptions import DeviceNotFoundError
 
 logger = logging.getLogger(__name__)
 
+# ports opened by SerialStream in this process; probing them would stop a running stream
+_ports_in_use = set()
+_ports_in_use_lock = threading.Lock()
+
 
 class SerialStream:
     """ Responsible for Connecting and reconnecting explore devices via usb interface"""
@@ -50,7 +54,10 @@ class SerialStream:
         for _ in range(5):
             try:
                 port = get_correct_com_port(self.device_name)
-                self.comm_manager = serial.Serial(port=port, baudrate=115200, timeout=0.5)
+                # exclusive: another process probing this port must not interrupt the stream (POSIX only)
+                self.comm_manager = serial.Serial(port=port, baudrate=115200, timeout=0.5, exclusive=True)
+                with _ports_in_use_lock:
+                    _ports_in_use.add(port)
 
                 # stop stream
                 cmd = b'\xE5' * 10 + fletcher
@@ -112,6 +119,8 @@ class SerialStream:
         self.is_connected = False
         self.comm_manager.cancel_read()
         self.comm_manager.close()
+        with _ports_in_use_lock:
+            _ports_in_use.discard(self.comm_manager.port)
 
     def read(self, n_bytes):
         """Read n_bytes from the socket
@@ -153,8 +162,19 @@ def get_correct_com_port(device_name):
 
     ports = list(list_ports.comports())
     for p in ports:
-        if p.vid == 0x0483 and p.pid == 0x5740:
-            serial_port = serial.Serial(port=p.device, baudrate=115200, timeout=2)
+        if p.vid != 0x0483 or p.pid != 0x5740:
+            continue
+        with _ports_in_use_lock:
+            if p.device in _ports_in_use:
+                # already streaming in this process, sending the stop command would interrupt it
+                continue
+        try:
+            serial_port = serial.Serial(port=p.device, baudrate=115200, timeout=2, exclusive=True)
+        except serial.serialutil.SerialException as error:
+            # held exclusively by another process (e.g. another Explore Desktop instance)
+            logger.debug('Skipping busy port {}: {}'.format(p.device, error))
+            continue
+        try:
             # stop stream
             cmd = b'\xE5' * 10 + fletcher
             serial_port.write(cmd)
@@ -165,12 +185,13 @@ def get_correct_com_port(device_name):
             get_name_cmd = b'\xC6' * 10 + fletcher
             serial_port.write(get_name_cmd)
             data = serial_port.read(24)
-            if len(data) == 0:
-                # incompatible explore device, continue connection
-                logger.error('got data as zero while trying to read device name')
-                serial_port.close()
-                return p.device
-            name = data.decode('utf-8', errors='ignore')
-            if device_name in name:
-                return p.device
+        finally:
+            serial_port.close()
+        if len(data) == 0:
+            # incompatible explore device, continue connection
+            logger.error('got data as zero while trying to read device name')
+            return p.device
+        name = data.decode('utf-8', errors='ignore')
+        if device_name in name:
+            return p.device
     raise DeviceNotFoundError()
