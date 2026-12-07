@@ -47,6 +47,8 @@ class BLEClient(BTClient):
         self.rx_char = None
         self.buffer = Queue()
         self.notification_thread = None
+        self.notify_task = None
+        self.stream_task = None
         self.copy_buffer = bytearray()
         self.read_event = asyncio.Event()
         self.data = None
@@ -142,8 +144,11 @@ class BLEClient(BTClient):
     def stop_read_loop(self):
         logger.debug('Stopping BLE stream loop')
 
-        self.stream_task.cancel()
-        self.notification_thread.join()
+        # both are unset if the connection failed before streaming started
+        if self.stream_task is not None:
+            self.stream_task.cancel()
+        if self.notification_thread is not None:
+            self.notification_thread.join()
 
     async def ble_manager(self):
         try:

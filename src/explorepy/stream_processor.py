@@ -550,19 +550,23 @@ class StreamProcessor:
                 self.last_bt_unstable_time = current_time
             else:
                 if self.instability_flag:
-                    self.last_bt_drop_duration = np.round(
-                        get_local_time() - self.bt_drop_start_time, 3)
-                    threading.Timer(
-                        interval=10, function=self.reset_bt_duration).start()
+                    # bt_drop_start_time can be cleared by reset_bt_duration on a timer thread, read it once
+                    drop_start_time = self.bt_drop_start_time
+                    if drop_start_time is not None:
+                        self.last_bt_drop_duration = np.round(current_time - drop_start_time, 3)
                     if current_time - self.last_bt_unstable_time > .3:
                         self.instability_flag = False
+                        # schedule the reset once per drop, not on every packet while recovering
+                        threading.Timer(
+                            interval=10, function=self.reset_bt_duration).start()
 
     def is_connection_unstable(self):
         if is_usb_mode() is True:
             return False
-        if get_local_time() - self.last_exg_packet_timestamp > 1.5 and self.bt_drop_start_time is not None:
+        drop_start_time = self.bt_drop_start_time
+        if get_local_time() - self.last_exg_packet_timestamp > 1.5 and drop_start_time is not None:
             self.last_bt_drop_duration = np.round(
-                get_local_time() - self.bt_drop_start_time, 3)
+                get_local_time() - drop_start_time, 3)
         return self.instability_flag
 
     def start_cmd_process_thread(self):
@@ -577,7 +581,8 @@ class StreamProcessor:
             interval=2, function=self.reset_timer)
 
     def reset_bt_duration(self):
-        if self.bt_drop_start_time is not None:
+        # keep the drop start time while a drop is still ongoing
+        if self.bt_drop_start_time is not None and not self.instability_flag:
             variable_lock = Lock()
             variable_lock.acquire()
             try:
