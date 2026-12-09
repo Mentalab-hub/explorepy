@@ -530,7 +530,7 @@ class LslServer:
         for i, mask in enumerate(reversed(self.adc_mask)):
             if mask == 1:
                 channels.append_child("channel") \
-                    .append_child_value("name", self.channel_names[i]) \
+                    .append_child_value("label", self.channel_names[i]) \
                     .append_child_value("unit", EXG_UNITS[i]) \
                     .append_child_value("type", "ExG")
         info_orn = StreamInfo(name=self.device_name + "_ORN",
@@ -543,7 +543,7 @@ class LslServer:
         channels = info_orn.desc().append_child("channels")
         for chan, unit in zip(ORN_CHANNELS, ORN_UNITS):
             channels.append_child("channel") \
-                .append_child_value("name", chan) \
+                .append_child_value("label", chan) \
                 .append_child_value("unit", unit) \
                 .append_child_value("type", "ORN")
         info_marker = StreamInfo(name=self.device_name + "_Marker",
