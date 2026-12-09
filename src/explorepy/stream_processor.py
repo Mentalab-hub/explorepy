@@ -440,6 +440,11 @@ class StreamProcessor:
             time.sleep(.2)
         self.filters = []
 
+    def reset_filters(self):
+        """Reset the state of all filters, see ExGFilter.reset"""
+        for filt in self.filters:
+            filt.reset()
+
     def apply_filters(self, packet):
         """Apply temporal filters to a packet"""
         for filt in self.filters:
@@ -484,6 +489,8 @@ class StreamProcessor:
             self._is_imp_mode = False
             self.imp_calculator = None
             self._notch_filter = None
+            # the filters still hold the impedance mode signal, which otherwise rings for seconds
+            self.reset_filters()
             logger.info("Impedance measurement mode has been disabled.")
             return True
         logger.warning("Couldn't disable impedance measurement mode. Please restart your device manually.")
