@@ -229,7 +229,8 @@ class Explore:
                                                               self.device_name).get_adc_mask(),
                                                           device_name=self.device_name,
                                                           do_overwrite=do_overwrite,
-                                                          imp_freq=IMP_SIGNAL_FREQ if imp_mode else None)
+                                                          imp_freq=IMP_SIGNAL_FREQ if imp_mode else None,
+                                                          is_imp_running=self.stream_processor.is_imp_running())
             self.recorders['meta'].write_meta()
             self.recorders['meta'].stop()
 

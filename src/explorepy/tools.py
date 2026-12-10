@@ -173,7 +173,7 @@ def create_marker_recorder(filename, do_overwrite, batch_mode=False):
 
 
 def create_meta_recorder(filename, fs, adc_mask, device_name, do_overwrite, timestamp='', batch_mode=False,
-                         imp_freq=None):
+                         imp_freq=None, is_imp_running=False):
     """ Create meta file recorder
 
     Args:
@@ -192,6 +192,7 @@ def create_meta_recorder(filename, fs, adc_mask, device_name, do_overwrite, time
     header = ['TimeOffset', 'Device', 'sr', 'adcMask', 'ExGUnits']
     if imp_freq is not None:
         header.append('ImpFreq')
+    header.append('ImpRunning')
     exg_unit = 'mV'
     if EXG_UNITS:
         # we only need the first channel's units as this will correspond with the rest
@@ -200,6 +201,7 @@ def create_meta_recorder(filename, fs, adc_mask, device_name, do_overwrite, time
                             adc_mask=adc_mask, device_name=device_name, do_overwrite=do_overwrite,
                             timestamp=timestamp, batch_mode=batch_mode)
     recorder.imp_freq = imp_freq
+    recorder.is_imp_running = bool(is_imp_running)
     return recorder
 
 
@@ -387,11 +389,13 @@ class FileRecorder:
             row = [self.timestamp, self._device_name, self._fs, str(' '.join(channels)), self._ch_unit]
             if getattr(self, 'imp_freq', None) is not None:
                 row.append(self.imp_freq)
+            row.append(getattr(self, 'is_imp_running', False))
             self._csv_obj.writerow(row)
             self._file_obj.flush()
         else:
             meta_row = \
-                f"{self.timestamp or ''},{self._device_name},{self._fs},{' '.join(channels)},{''.join(self._ch_unit)}\n"
+                f"{self.timestamp or ''},{self._device_name},{self._fs},{' '.join(channels)},{''.join(self._ch_unit)}" \
+                f",{getattr(self, 'is_imp_running', False)}\n"
             self._file_obj.write(meta_row.encode('utf-8'))
             self._file_obj.flush()
 
