@@ -140,7 +140,6 @@ class Explore:
 
         if self.is_measuring_imp:
             self.stream_processor.disable_imp()
-            self.is_measuring_imp = False
 
         self.stream_processor.stop()
         logger.debug("Device has been disconnected.")
