@@ -1,12 +1,9 @@
 
 Changelog
 =========
-Unreleased
+4.6.0 (15.12.2026)
 ------------------
 * Rebuild filters for the new sampling rate in ``set_sampling_rate``
-
-4.6.0 (11.12.2026)
-------------------
 * Keep device timestamps precise in CSV and BDF output
 * Add ImpRunning column to recording meta file
 * Improve serial and BLE connection stability
