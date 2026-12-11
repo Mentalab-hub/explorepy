@@ -586,6 +586,7 @@ class Explore:
         cmd = SetSPS(sampling_rate)
         if self.stream_processor.configure_device(cmd):
             SettingsManager(self.device_name).set_sampling_rate(sampling_rate)
+            self.stream_processor.rebuild_filters(sampling_rate)
             return True
 
     def set_binary_time(self):

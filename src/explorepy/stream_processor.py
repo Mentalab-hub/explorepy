@@ -445,6 +445,28 @@ class StreamProcessor:
         for filt in self.filters:
             filt.reset()
 
+    def rebuild_filters(self, s_rate):
+        """Rebuild all filters for a new sampling rate
+
+        The filter coefficients depend on the sampling rate, so filters made for the old rate would run with shifted
+        cut-off frequencies (e.g. a 50 Hz notch made at 250 Hz acts at 100 Hz on 500 Hz data).
+
+        Args:
+            s_rate (int): the new sampling rate
+        """
+        if not self.filters:
+            return
+        logger.info(f"Rebuilding {len(self.filters)} filter(s) for a sampling rate of {s_rate} Hz.")
+        new_filters = []
+        for filt in self.filters:
+            new_filt = ExGFilter(cutoff_freq=filt.cutoff_freq,
+                                 filter_type=filt.filter_type,
+                                 s_rate=s_rate,
+                                 n_chan=filt.filter_param['zi'].shape[0])
+            new_filt.reset()
+            new_filters.append(new_filt)
+        self.filters = new_filters
+
     def apply_filters(self, packet):
         """Apply temporal filters to a packet"""
         for filt in self.filters:
