@@ -3,22 +3,14 @@ Changelog
 =========
 4.6.0 (15.12.2026)
 ------------------
-* Support 64-channel devices
-* Keep device timestamps precise in CSV and BDF output
-* Record raw ExG during impedance mode; add ImpFreq and ImpRunning columns to recording meta file
-* Require 250 Hz sampling rate for impedance measurement
-* Add ``topic`` option to ``record_data`` and ``lsl_topic`` option to ``push2lsl``
-* Rename LSL outlet metadata ``name`` to ``label``
-* Remove ``-nf/--notch-freq`` from the ``record-data`` CLI command and fix ``--imp-mode``
-* Rebuild filters for the new sampling rate in ``set_sampling_rate``
-* Reset filter states when impedance mode is disabled
-* Improve serial and BLE connection stability
-* Fix error on disconnect while impedance mode is running
-* Flush BDF+ markers on stop
-* Set quaternion physical minimum to -1 in BDF orientation recording
-* Load CSV markers in the MNE loader example
-* Drop numba dependency
-* Use logging instead of print
+* Support for 64-channel devices
+* More precise timestamps in CSV and BDF recordings
+* Raw ExG is now recorded in impedance mode, and impedance needs a 250 Hz sampling rate
+* New topic options for recording and LSL streaming
+* More stable USB and Bluetooth connections
+* Filter fixes when the sampling rate changes and after impedance measurement
+* No longer depends on numba
+* Breaking: LSL metadata ``name`` is now ``label``, and the ``-nf/--notch-freq`` CLI flag is removed
 
 4.5.1 (11.6.2026)
 ------------------
