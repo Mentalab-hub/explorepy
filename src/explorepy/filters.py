@@ -9,7 +9,8 @@ from scipy.signal import (
     butter,
     iirfilter,
     iirnotch,
-    lfilter
+    lfilter,
+    lfilter_zi
 )
 
 from explorepy.packet import Packet
@@ -43,6 +44,16 @@ class ExGFilter:
         order = 2 if self.s_rate >= 1000 else order
         a, b, zi = self.get_filter_coeffs(cutoff_freq, filter_type, s_rate, n_chan, order)
         self.filter_param = {'a': a, 'b': b, 'zi': zi}
+        self._init_state_from_data = False
+
+    def reset(self):
+        """Reset the filter state.
+
+        The state is set again from the next sample that is filtered, as if the signal had been constant at that
+        value. This drops whatever the filter still holds from earlier data (e.g. impedance mode) without the
+        transient a zero state would give on signals with a DC offset.
+        """
+        self._init_state_from_data = True
 
     def get_filter_coeffs(self, cutoff, filter_type, sample_rate, n_channels, order):
         nyquist = sample_rate / 2.0
@@ -145,6 +156,10 @@ class ExGFilter:
     def _apply_to_raw_data(self, raw_data):
         if len(raw_data.shape) < 2:
             raw_data = np.array(raw_data)[np.newaxis, :]
+        if self._init_state_from_data and raw_data.shape[1] > 0:
+            steady_state = lfilter_zi(self.filter_param['b'], self.filter_param['a'])
+            self.filter_param['zi'] = steady_state[np.newaxis, :] * raw_data[:, :1]
+            self._init_state_from_data = False
         filtered_data, self.filter_param['zi'] = lfilter(self.filter_param['b'],
                                                          self.filter_param['a'],
                                                          raw_data,

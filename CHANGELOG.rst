@@ -1,11 +1,22 @@
 
 Changelog
 =========
-4.5.1 (11.6.2025)
+4.6.0 (15.12.2026)
+------------------
+* Rebuild filters for the new sampling rate in ``set_sampling_rate``
+* Keep device timestamps precise in CSV and BDF output
+* Add ImpRunning column to recording meta file
+* Improve serial and BLE connection stability
+* Reset filter states when impedance mode is disabled
+* Flush BDF+ markers on stop
+* Rename LSL outlet metadata name to label
+* Use logging instead of print
+
+4.5.1 (11.6.2026)
 ------------------
 * Hotfix LSL metadata
 
-4.5.0 (5.6.2025)
+4.5.0 (5.6.2026)
 ------------------
 * Live impedance
 * Allow pushing preprocessed data to lab streaming layer

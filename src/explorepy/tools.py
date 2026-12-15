@@ -45,7 +45,7 @@ lock = Lock()
 
 TIMESTAMP_SCALE_BLE = 100000
 
-MAX_CHANNELS = 32
+MAX_CHANNELS = 64
 EXG_CHANNELS = [f"ch{i}" for i in range(1, MAX_CHANNELS + 1)]
 EXG_UNITS = ['uV' for ch in EXG_CHANNELS]
 EXG_MAX_LIM = 400000
@@ -53,6 +53,28 @@ EXG_MIN_LIM = -400000
 ORN_CHANNELS = ['ax', 'ay', 'az', 'gx', 'gy', 'gz', 'mx', 'my', 'mz', 'quat_w', 'quat_x', 'quat_y', 'quat_z']
 ORN_UNITS = ['mg', 'mg', 'mg', 'mdps', 'mdps',
              'mdps', 'mgauss', 'mgauss', 'mgauss', '1', '1', '1', '1']
+BDF_DIGITAL_MIN = -8388608
+BDF_DIGITAL_MAX = 8388607
+TIMESTAMP_SPAN = 48 * 3600
+TIMESTAMP_FINE_RANGE = 1.0
+
+
+def split_timestamps(ts, physical_min, physical_max):
+    """Split ts into the value to write to a 24-bit TimeStamp channel and the residual for TimeStampFine.
+    """
+    gain = (physical_max - physical_min) / (BDF_DIGITAL_MAX - BDF_DIGITAL_MIN)
+    digital = np.round((ts - physical_min) / gain) + BDF_DIGITAL_MIN
+    decoded = physical_min + (digital - BDF_DIGITAL_MIN) * gain
+    written = decoded + np.where(digital >= 0, 0.25, -0.25) * gain
+    return written, ts - decoded
+
+
+def round_samples(data):
+    """Round signals to 4 decimals and timestamps (row 0) to the device's 10 us resolution."""
+    data = np.array(data, dtype=np.float64)
+    data[0] = np.round(data[0], 5)
+    data[1:] = np.round(data[1:], 4)
+    return data
 
 
 def get_local_time():
@@ -129,7 +151,7 @@ def create_orn_recorder(filename, file_type, do_overwrite, n_chan, batch_mode=Fa
     orn_max = [21600., 2000, 2000, 2000, 250000,
                250000, 250000, 50000, 50000, 50000, 1, 1, 1, 1][:n_chan + 1]
     orn_min = [0, -2000, -2000, -2000, -250000,
-               -250000, -250000, -50000, -50000, -50000, 0, 0, 0, 0][:n_chan + 1]
+               -250000, -250000, -50000, -50000, -50000, -1, -1, -1, -1][:n_chan + 1]
     return FileRecorder(filename=filename, ch_label=orn_ch, fs=20, ch_unit=orn_unit, file_type=file_type,
                         do_overwrite=do_overwrite, ch_max=orn_max, ch_min=orn_min, batch_mode=batch_mode)
 
@@ -150,7 +172,8 @@ def create_marker_recorder(filename, do_overwrite, batch_mode=False):
                         file_type='csv', do_overwrite=do_overwrite, batch_mode=batch_mode)
 
 
-def create_meta_recorder(filename, fs, adc_mask, device_name, do_overwrite, timestamp='', batch_mode=False):
+def create_meta_recorder(filename, fs, adc_mask, device_name, do_overwrite, timestamp='', batch_mode=False,
+                         imp_freq=None, is_imp_running=False):
     """ Create meta file recorder
 
     Args:
@@ -160,18 +183,26 @@ def create_meta_recorder(filename, fs, adc_mask, device_name, do_overwrite, time
         device_name (str): device name
         do_overwrite (str): overwrite if the file already exists
         timestamp (TimeOffset): Clock diff between device timestamp and machine timestamp when the first packet is received in ExplorePy # noqa: E501
+        imp_freq (float): Frequency of the impedance signal (Hz). If given, an 'ImpFreq' column is added so the
+            signal can be removed with a notch filter in post-processing
 
     Returns:
         FileRecorder: file recorder object
     """
     header = ['TimeOffset', 'Device', 'sr', 'adcMask', 'ExGUnits']
+    if imp_freq is not None:
+        header.append('ImpFreq')
+    header.append('ImpRunning')
     exg_unit = 'mV'
     if EXG_UNITS:
         # we only need the first channel's units as this will correspond with the rest
         exg_unit = EXG_UNITS[0]
-    return FileRecorder(filename=filename, file_type='csv', ch_label=header, fs=fs, ch_unit=exg_unit,
-                        adc_mask=adc_mask, device_name=device_name, do_overwrite=do_overwrite,
-                        timestamp=timestamp, batch_mode=batch_mode)
+    recorder = FileRecorder(filename=filename, file_type='csv', ch_label=header, fs=fs, ch_unit=exg_unit,
+                            adc_mask=adc_mask, device_name=device_name, do_overwrite=do_overwrite,
+                            timestamp=timestamp, batch_mode=batch_mode)
+    recorder.imp_freq = imp_freq
+    recorder.is_imp_running = bool(is_imp_running)
+    return recorder
 
 
 class FileRecorder:
@@ -223,6 +254,16 @@ class FileRecorder:
                 print('{}, \n{}, \n{}, \n{}'.format(ch_unit, ch_label, ch_min, ch_max))
                 raise ValueError(
                     'ch_label, ch_unit, ch_min and ch_max must have the same length!')
+            # TimeStampFine holds what the 24-bit TimeStamp channel cannot resolve
+            self._has_timestamp = ch_label[0] == 'TimeStamp'
+            if self._has_timestamp:
+                self._ch_label = [ch_label[0], 'TimeStampFine'] + list(ch_label[1:])
+                self._ch_unit = [ch_unit[0], 's'] + list(ch_unit[1:])
+                self._ch_min = [ch_min[0], -TIMESTAMP_FINE_RANGE] + list(ch_min[1:])
+                self._ch_max = [ch_max[0], TIMESTAMP_FINE_RANGE] + list(ch_max[1:])
+                self._n_chan += 1
+            self._timestamp_range = None
+            self._timestamp_clipped = False
             self._file_name = filename + '.bdf'
             self._create_edf(do_overwrite=do_overwrite)
             self._init_edf_channels()
@@ -283,10 +324,19 @@ class FileRecorder:
         for i, ch_info in enumerate(ch_info_list):
             self._file_obj.setSignalHeader(i, ch_info)
 
-    def _write_edf_anno(self):
+    def _write_edf_anno(self, flush=False):
         """Write annotations in EDF file"""
+        if not self._timestamps:
+            return
+        timestamps = np.array(self._timestamps)
         for ts, code in list(self._annotations_buffer):
-            idx = np.argmax(np.array(self._timestamps) > ts) - 1
+            later = timestamps > ts
+            if np.any(later):
+                idx = int(np.argmax(later)) - 1
+            elif flush and timestamps[-1] == ts:
+                idx = len(timestamps) - 1
+            else:
+                idx = -1
             if idx != -1:
                 timestamp = idx / self.fs
                 self._file_obj.writeAnnotation(timestamp, 0.001, code)
@@ -296,10 +346,10 @@ class FileRecorder:
         """Stop recording"""
         assert self._file_obj is not None, "Usage Error: File object has not been created yet."
         if self.file_type == 'edf':
-            if self._data.shape[1] > 0:
-                with lock:
+            with lock:
+                if self._data.shape[1] > 0:
                     self._file_obj.writeSamples(list(self._data))
-                    self._write_edf_anno()
+                self._write_edf_anno(flush=True)
             self._file_obj.close()
             self._file_obj = None
         elif self.file_type == 'csv':
@@ -337,11 +387,15 @@ class FileRecorder:
             'ch' + str(i + 1) for i, flag in enumerate(reversed(self.adc_mask)) if flag == 1]
         if not self._batch_mode:
             row = [self.timestamp, self._device_name, self._fs, str(' '.join(channels)), self._ch_unit]
+            if getattr(self, 'imp_freq', None) is not None:
+                row.append(self.imp_freq)
+            row.append(getattr(self, 'is_imp_running', False))
             self._csv_obj.writerow(row)
             self._file_obj.flush()
         else:
             meta_row = \
-                f"{self.timestamp or ''},{self._device_name},{self._fs},{' '.join(channels)},{''.join(self._ch_unit)}\n"
+                f"{self.timestamp or ''},{self._device_name},{self._fs},{' '.join(channels)},{''.join(self._ch_unit)}" \
+                f",{getattr(self, 'is_imp_running', False)}\n"
             self._file_obj.write(meta_row.encode('utf-8'))
             self._file_obj.flush()
 
@@ -353,14 +407,16 @@ class FileRecorder:
             if self._rec_time_offset is None:
                 self._rec_time_offset = time_vector[0]
             data = np.concatenate((np.array(time_vector)[:, np.newaxis].T, np.array(sig)), axis=0)
-        data = np.round(data, 4)
+        data = round_samples(data)
         if isinstance(packet, EEG):
             indices = [0] + [i + 1 for i, flag in enumerate(reversed(self.adc_mask)) if flag == 1]
             data = data[indices]
+        timestamps = list(data[0, :])
+        data = self._add_fine_timestamps(data)
         if data.shape[0] != self._n_chan:
             raise ValueError('Input first dimension must be {}'.format(self._n_chan))
         self._data = np.concatenate((self._data, data), axis=1)
-        self._timestamps += list(data[0, :])
+        self._timestamps += timestamps
         with lock:
             num_samples_to_write = (self._data.shape[1] // self._fs) * self._fs
             if num_samples_to_write > 0:
@@ -368,16 +424,34 @@ class FileRecorder:
                 self._write_edf_anno()
                 self._data = self._data[:, num_samples_to_write:]
 
+    def _add_fine_timestamps(self, data):
+        """Replace the TimeStamp row with its 24-bit part and the TimeStampFine residual."""
+        if not self._has_timestamp:
+            return data
+        ts = data[0]
+        if self._timestamp_range is None:
+            # the range must be fixed before the first write; whole seconds fit the 8-char EDF header field
+            low = float(np.floor(ts[0]))
+            self._timestamp_range = (low, low + TIMESTAMP_SPAN)
+            self._file_obj.setPhysicalMinimum(0, low)
+            self._file_obj.setPhysicalMaximum(0, low + TIMESTAMP_SPAN)
+        low, high = self._timestamp_range
+        if ts[-1] > high and not self._timestamp_clipped:
+            self._timestamp_clipped = True
+            logger.warning('Recording exceeds {} h, BDF timestamps are clipped'.format(TIMESTAMP_SPAN // 3600))
+        written, fine = split_timestamps(np.clip(ts, low, high), low, high)
+        return np.vstack((written, fine, data[1:]))
+
     def _process_packet_data(self, packet):
         """Helper function to extract and format data from a packet."""
-        time_vector, sig = packet.get_data(self._fs)
+        time_vector, sig = packet.get_data()
         if isinstance(packet, Orientation) and len(time_vector) == 1:
             data = np.array(time_vector + sig)[:, np.newaxis]
         else:
             if self._rec_time_offset is None:
                 self._rec_time_offset = time_vector[0]
             data = np.concatenate((np.array(time_vector)[:, np.newaxis].T, np.array(sig)), axis=0)
-        data = np.round(data, 4)
+        data = round_samples(data)
         if isinstance(packet, EEG):
             indices = [0] + [i + 1 for i, flag in enumerate(reversed(self.adc_mask)) if flag == 1]
             data = data[indices]
@@ -393,10 +467,8 @@ class FileRecorder:
                             tolist() + p.quat.tolist() for p in packet]).T
         elif isinstance(packet[0], EEG):
             all_data = np.concatenate([p.data for p in packet], axis=1)
-            n_total_samples = all_data.shape[1]
-            start_time = packet[0].timestamp
-            time_vector = np.linspace(start_time, start_time + (n_total_samples - 1) / self._fs,
-                                      n_total_samples)
+            # each packet carries its own device timestamp; spacing samples evenly across the batch hides packet loss
+            time_vector = np.concatenate([p.timestamp + np.arange(p.data.shape[1]) / self._fs for p in packet])
             data = np.concatenate((time_vector[np.newaxis, :], all_data), axis=0)
         else:
             time_vector, sig = packet.get_data(self._fs)
@@ -462,7 +534,7 @@ class LslServer:
         for i, mask in enumerate(reversed(self.adc_mask)):
             if mask == 1:
                 channels.append_child("channel") \
-                    .append_child_value("name", self.channel_names[i]) \
+                    .append_child_value("label", self.channel_names[i]) \
                     .append_child_value("unit", EXG_UNITS[i]) \
                     .append_child_value("type", "ExG")
         info_orn = StreamInfo(name=self.device_name + "_ORN",
@@ -475,7 +547,7 @@ class LslServer:
         channels = info_orn.desc().append_child("channels")
         for chan, unit in zip(ORN_CHANNELS, ORN_UNITS):
             channels.append_child("channel") \
-                .append_child_value("name", chan) \
+                .append_child_value("label", chan) \
                 .append_child_value("unit", unit) \
                 .append_child_value("type", "ORN")
         info_marker = StreamInfo(name=self.device_name + "_Marker",
@@ -676,7 +748,7 @@ def generate_eeglab_dataset(file_name, output_name):
             logger.error(f"Got error {e} for file : {file_name}")
     elif file_ext == ".bdf":
         raw_data = io.read_raw_bdf(file_name)
-        raw_data = raw_data.drop_channels(raw_data.ch_names[0])
+        raw_data = raw_data.drop_channels([ch for ch in ('TimeStamp', 'TimeStampFine') if ch in raw_data.ch_names])
     else:
         raise ValueError(f"Encountered invalid file extension while trying to generate EEGLab dataset: {file_ext}")
 
