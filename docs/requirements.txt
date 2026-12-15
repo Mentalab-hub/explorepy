@@ -1,6 +1,6 @@
 appdirs==1.4.4
 bleak==0.22.3
-certifi==2026.5.20
+certifi==2026.10.18
 charset-normalizer==3.4.7
 click==7.1.2
 colorama==0.4.6
